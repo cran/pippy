@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+<meta name="generator" content="litedown 0.11.24">
+<title>Introduction to pippy</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xiee/utils@1.14.140/css/default.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xiee/utils@1.14.140/css/callout.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xiee/utils@1.14.140/css/copy-button.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xiee/utils@1.14.140/css/article.min.css">
+<style type="text/css">
+.callout {
+  legend::after {
+    content: attr(data-legend);
+    text-transform: initial;
+  }
+}
+body, blockquote, .side { background: white; }
+a { color: initial; }
+
+#TOC {
+  ul { padding: 12px 12px; }
+  li { min-height: 24px; min-width: 24px;}
+}
+
+@media (min-width: 1264.02px) {
+    #TOC.side {
+        & .active {
+            color: #bb1122;
+        }
+    }
+}
+</style>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xiee/utils@1.16.9/css/prism-xcode.min.css">
+</head>
+<body>
+<header class="frontmatter">
+<div class="title"><h1>Introduction to pippy</h1></div>
+
+
+
+</header>
+<main>
+<article class="">
+<h2 id="sec:background">Background</h2>
+<p>pippy is a package designed to assist with the running of analytical pipelines across multiple scenarios.
+Different stages of analysis are defined as functions which are then brought together as a pipeline using a syntax that is a reduced subset of R.
+This pipeline is then represented as a <a href="https://en.wikipedia.org/wiki/Directed_acyclic_graph">directed acyclic graph</a> (DAG) allowing us to employ robust approach to work planning and caching.
+Whilst the goal is to be “good enough” for many pieces of analysis, by encouraging a functional approach, it remains easy to move to more advanced alternatives
+such as <a href="https://docs.ropensci.org/targets/">targets</a>.</p>
+<p>Goals:</p>
+<ul>
+<li>🗸 Intelligent caching to reduce unnecessary execution.</li>
+<li>🗸 Configuration files using a reduced subset of base R as their syntax.</li>
+<li>🗸 Simple and efficient approach to managing multiple scenarios.</li>
+</ul>
+<p>Out of scope:</p>
+<ul>
+<li>🗴 HPC orchestration.</li>
+<li>🗴 Automatic parallelisation of the pipeline.</li>
+<li>🗴 Environment management.</li>
+</ul>
+<p>Caveats:</p>
+<ul>
+<li>
+<p>For serialising objects to disk we utilise R’s rds format (with the ability to pass arguments through).
+This means that functions should only return objects that are serialisable and unserialisable by that format.</p>
+</li>
+<li>
+<p>When working out which stages of a pipeline need rerunning we take in to account functions defined by the user in the function directory.
+We do not account for functions of called packages or base R and stats.
+This means that updating packages or R can potentially invalidate the cache so it is the users responsibility to maintain a consistent environment, or <code>force</code> a rerun of the pipeline where necessary.
+Future versions of pippy will warn when underlying package versions (or R itself) change between runs.</p>
+</li>
+<li>
+<p>The only global object we account for is <code>.Random.seed</code>.
+If you wish to take advantage of object caching then it is important to set a seed before running a pipeline.
+This seed will then be utilised at the start of each scenario run.</p>
+</li>
+</ul>
+<h2 id="sec:a-motivating-example">A motivating example</h2>
+<p>The easiest way to get started with the package is to look at a template pipeline included within the package.
+<code>create_skeleton_pipeline()</code> can be used to set up a pipeline based on the mtcars data set and multiple scenarios.</p>
+<pre><code class="language-r">library(pippy)
+dir &lt;- create_skeleton_pipeline(dir = tempfile())
+od &lt;- setwd(dir)
+</code></pre>
+<pre><code class="language-plain message">#&gt; ✔ Template pipeline created in `/tmp/RtmpyMwjaI/file6b2915f352ab`.
+</code></pre>
+<p>We now have the following in <code>dir</code>:</p>
+<pre><code>#&gt; /tmp/RtmpyMwjaI/file6b2915f352ab
+#&gt; ├── R
+#&gt; │   ├── load_dat.R
+#&gt; │   ├── plot_dat.R
+#&gt; │   └── wrangle_dat.R
+#&gt; ├── config.R
+#&gt; ├── data
+#&gt; │   └── mtcars.csv
+#&gt; └── pipeline.R
+</code></pre>
+<p>The pipeline we are going to run is described in <code>pipeline.R</code>:</p>
+<pre><code class="language-r">set.seed(1)
+out &lt;- run_pipeline(
+    {
+        raw   &lt;- load_dat(CONFIG$in_csv)
+        clean &lt;- wrangle_dat(raw, CONFIG$rows)
+        plot  &lt;- plot_dat(clean, CONFIG$out_plot)
+    },
+    scenario = &quot;production&quot;,
+    scenario_default = &quot;default&quot;
+)
+</code></pre>
+<p><code>run_pipeline()</code> takes an expression where each assignment it contains represents a stage of the analysis.
+There are a few things to note about the expression syntax:</p>
+<ul>
+<li>
+<p>The left-hand-side (target) of each assignment must be uniquely named.</p>
+</li>
+<li>
+<p>Function calls on the right-hand-side (rhs) must be defined in the function directory <code>R</code> or contained in the base R or stats namespaces.</p>
+</li>
+<li>
+<p>The target names cannot match the names of functions in base R, or those contained in the function directory.</p>
+</li>
+<li>
+<p>The order of assignments is not important as it is determined internally by the function.</p>
+</li>
+<li>
+<p>Values from the configuration file, <code>config.R</code>, are accessed by the special <code>CONFIG</code> value (a list which can be subset using the <code>$</code> symbol).</p>
+</li>
+</ul>
+<p>The last two entries relate to the configuration file:</p>
+<ul>
+<li>
+<p><code>scenario_default</code> tells the function to parse the configuration file, looking for an entry called ‘default’.
+This is used as the base scenario.</p>
+</li>
+<li>
+<p><code>scenario</code> (in this case ‘production’ but could be multiple ones) specifies other values in the configuration file that are then layered on top of this (internally using <code>modifyList()</code>) to generate additional scenarios to run.</p>
+</li>
+</ul>
+<h3 id="sec:the-configuration-file">The configuration file</h3>
+<p>Configuration files are simply R scripts that are evaluated in a dedicated environment.</p>
+<p>Scenarios are defined by named lists.</p>
+<p>Within this environment we enable two special functions <code>INFILE</code> and <code>OUTFILE</code>:</p>
+<ul>
+<li>
+<p><code>INFILE()</code> marks a file as an input.
+This ensures that <code>run_pipeline()</code> knows to keep a hash of the object and to monitor it for future changes when the pipeline is rerun.</p>
+</li>
+<li>
+<p><code>OUTFILE()</code> marks a file name as an output. This ensures that outputs from different scenarios (see later) do not overwrite one another (output files get saved in a scenario-dependent directory). It also ensures that output files are recreated if they are deleted.</p>
+</li>
+</ul>
+<p>In our example we have the following configuration file:</p>
+<div class="callout-example" data-legend="config.R">
+<pre><code class="language-r">default &lt;- list(
+    in_csv   = INFILE(&quot;data/mtcars.csv&quot;),
+    out_plot = OUTFILE(&quot;plot.png&quot;),
+    rows     = 10
+)
+
+production &lt;- list(
+    rows = 32
+)
+</code></pre>
+</div>
+<p>Here <code>in_csv</code> points to our input data and <code>out_plot</code> to a png output file.
+The ‘production’ scenario will then be the same as the default but with the number of rows selected being 32, not 10.</p>
+<p>This time the configuration file defines two scenarios, <em>default</em>, which subsets the data to 10 rows and <em>production</em>, which returns 32 rows.</p>
+<h3 id="sec:the-r-directory">The R directory</h3>
+<p>This is the directory where users define functions that represent stages of their analysis (e.g. cleaning data, modelling, plotting, …).
+Here we have:</p>
+<div class="callout-example" data-legend="R/load_dat.R">
+<pre><code class="language-r">load_dat &lt;- function(file) {
+    stopifnot(file.exists(file))
+    # Note: If function not in the base/stats namespace or function directory
+    #       we must explictly namespace the call using `::`.
+    utils::read.csv(file)
+}
+</code></pre>
+</div>
+<p>This file contains a single function which takes the filename of raw data as input before doing a little wrangling and returning the output.
+Note the comment about namespacing functions;
+anything not in the base/stats namespace or the function directory needs to be explicitly namespaced.</p>
+<p>Next we have:</p>
+<div class="callout-example" data-legend="R/wrangle_dat.R">
+<pre><code class="language-r">wrangle_dat &lt;- function(dat, rows) {
+    stopifnot(is.data.frame(dat), nrow(dat) &gt;= rows, rows &gt;= 0)
+    head(dat, rows)
+}
+</code></pre>
+</div>
+<p>This function curtails the number of rows of data.
+Here we also make use of assertions in the function,
+checking that <code>dat</code> is a data frame and <code>rows</code> is between 0 and the number of rows in the data frame (inclusive).
+Assertions like these can be thought of unit tests for your analysis.
+Whilst here we have them at the start of the function to check inputs,
+they can be used anywhere in your function to ensure things are running as expected.
+If an assertion fails it will stop the pipeline running, bringing your attention to any issue at hand.</p>
+<p>Finally there is</p>
+<div class="callout-example" data-legend="R/plot_dat.R">
+<pre><code class="language-r">plot_dat &lt;- function(dat, outfile) {
+    grDevices::png(outfile)
+    plot(factor(dat$cyl), dat$mpg, xlab = &quot;cyl&quot;, ylab = &quot;mpg&quot;)
+    grDevices::dev.off()
+    # return name of where image is saved
+    outfile
+}
+</code></pre>
+</div>
+<p>This function takes the manipulated data as input and creates a plot which is saved as a png.
+When saving output to disk, we recommend that the function returns the location where the file is saved for later use.</p>
+<h3 id="sec:putting-it-together">Putting it together</h3>
+<p>Running the pipeline we see the following</p>
+<pre><code class="language-r">set.seed(1)
+out &lt;- run_pipeline(
+    {
+        raw &lt;- load_dat(CONFIG$in_csv)
+        clean &lt;- wrangle_dat(raw, CONFIG$rows)
+        plot &lt;- plot_dat(clean, CONFIG$out_plot)
+    },
+    scenario = c(&quot;default&quot;, &quot;production&quot;),
+    scenario_default = &quot;default&quot; # included here but note that this is
+                                 # also the default value for the argument.
+)
+</code></pre>
+<pre><code class="language-plain message">#&gt; 
+#&gt; --- Starting pipeline with `default` configuration --------------------
+#&gt; ℹ Running function to generate object `raw`.
+#&gt; ℹ Saving `raw` to disk.
+#&gt; ℹ Running function to generate object `clean`.
+#&gt; ℹ Saving `clean` to disk.
+#&gt; ℹ Running function to generate object `plot`.
+#&gt; ℹ Saving `plot` to disk.
+#&gt; 
+#&gt; --- Starting pipeline with `production` configuration -----------------
+#&gt; ℹ Using object `raw` from memory.
+#&gt; ℹ Running function to generate object `clean`.
+#&gt; ℹ Saving `clean` to disk.
+#&gt; ℹ Running function to generate object `plot`.
+#&gt; ℹ Saving `plot` to disk.
+#&gt; 
+#&gt; --- pipeline(s) finished ----------------------------------------------
+</code></pre>
+<p>We see above that the <em>default</em> scenario ran from scratch where as the <em>production</em> scenario was able to skip the first computation, loading the cached result from disk.
+This caching can also takes account of changes in functions within the function directory but does not attempt to handle changes in the underlying R version or packages you use
+(in essence, it assumes environment stability is managed elsewhere).</p>
+<p>Each target output is saved within a named list associated with the relevant scenario.</p>
+<pre><code class="language-r">str(out)
+</code></pre>
+<pre><code>#&gt; List of 2
+#&gt;  $ default   :List of 3
+#&gt;   ..$ clean:'data.frame':	10 obs. of  12 variables:
+#&gt;   .. ..$ car : chr [1:10] &quot;Mazda RX4&quot; &quot;Mazda RX4 Wag&quot; &quot;Datsun 710&quot; &quot;Hornet 4 Drive&quot; ...
+#&gt;   .. ..$ mpg : num [1:10] 21 21 22.8 21.4 18.7 18.1 14.3 24.4 22.8 19.2
+#&gt;   .. ..$ cyl : int [1:10] 6 6 4 6 8 6 8 4 4 6
+#&gt;   .. ..$ disp: num [1:10] 160 160 108 258 360 ...
+#&gt;   .. ..$ hp  : int [1:10] 110 110 93 110 175 105 245 62 95 123
+#&gt;   .. ..$ drat: num [1:10] 3.9 3.9 3.85 3.08 3.15 2.76 3.21 3.69 3.92 3.92
+#&gt;   .. ..$ wt  : num [1:10] 2.62 2.88 2.32 3.21 3.44 ...
+#&gt;   .. ..$ qsec: num [1:10] 16.5 17 18.6 19.4 17 ...
+#&gt;   .. ..$ vs  : int [1:10] 0 0 1 1 0 1 0 1 1 1
+#&gt;   .. ..$ am  : int [1:10] 1 1 1 0 0 0 0 0 0 0
+#&gt;   .. ..$ gear: int [1:10] 4 4 4 3 3 3 3 4 4 4
+#&gt;   .. ..$ carb: int [1:10] 4 4 1 1 2 1 4 2 2 4
+#&gt;   ..$ plot : chr &quot;/tmp/RtmpyMwjaI/file6b2915f352ab/output/default/plot.png&quot;
+#&gt;   .. ..- attr(*, &quot;OUTFILE&quot;)= logi TRUE
+#&gt;   ..$ raw  :'data.frame':	32 obs. of  12 variables:
+#&gt;   .. ..$ car : chr [1:32] &quot;Mazda RX4&quot; &quot;Mazda RX4 Wag&quot; &quot;Datsun 710&quot; &quot;Hornet 4 Drive&quot; ...
+#&gt;   .. ..$ mpg : num [1:32] 21 21 22.8 21.4 18.7 18.1 14.3 24.4 22.8 19.2 ...
+#&gt;   .. ..$ cyl : int [1:32] 6 6 4 6 8 6 8 4 4 6 ...
+#&gt;   .. ..$ disp: num [1:32] 160 160 108 258 360 ...
+#&gt;   .. ..$ hp  : int [1:32] 110 110 93 110 175 105 245 62 95 123 ...
+#&gt;   .. ..$ drat: num [1:32] 3.9 3.9 3.85 3.08 3.15 2.76 3.21 3.69 3.92 3.92 ...
+#&gt;   .. ..$ wt  : num [1:32] 2.62 2.88 2.32 3.21 3.44 ...
+#&gt;   .. ..$ qsec: num [1:32] 16.5 17 18.6 19.4 17 ...
+#&gt;   .. ..$ vs  : int [1:32] 0 0 1 1 0 1 0 1 1 1 ...
+#&gt;   .. ..$ am  : int [1:32] 1 1 1 0 0 0 0 0 0 0 ...
+#&gt;   .. ..$ gear: int [1:32] 4 4 4 3 3 3 3 4 4 4 ...
+#&gt;   .. ..$ carb: int [1:32] 4 4 1 1 2 1 4 2 2 4 ...
+#&gt;  $ production:List of 3
+#&gt;   ..$ clean:'data.frame':	32 obs. of  12 variables:
+#&gt;   .. ..$ car : chr [1:32] &quot;Mazda RX4&quot; &quot;Mazda RX4 Wag&quot; &quot;Datsun 710&quot; &quot;Hornet 4 Drive&quot; ...
+#&gt;   .. ..$ mpg : num [1:32] 21 21 22.8 21.4 18.7 18.1 14.3 24.4 22.8 19.2 ...
+#&gt;   .. ..$ cyl : int [1:32] 6 6 4 6 8 6 8 4 4 6 ...
+#&gt;   .. ..$ disp: num [1:32] 160 160 108 258 360 ...
+#&gt;   .. ..$ hp  : int [1:32] 110 110 93 110 175 105 245 62 95 123 ...
+#&gt;   .. ..$ drat: num [1:32] 3.9 3.9 3.85 3.08 3.15 2.76 3.21 3.69 3.92 3.92 ...
+#&gt;   .. ..$ wt  : num [1:32] 2.62 2.88 2.32 3.21 3.44 ...
+#&gt;   .. ..$ qsec: num [1:32] 16.5 17 18.6 19.4 17 ...
+#&gt;   .. ..$ vs  : int [1:32] 0 0 1 1 0 1 0 1 1 1 ...
+#&gt;   .. ..$ am  : int [1:32] 1 1 1 0 0 0 0 0 0 0 ...
+#&gt;   .. ..$ gear: int [1:32] 4 4 4 3 3 3 3 4 4 4 ...
+#&gt;   .. ..$ carb: int [1:32] 4 4 1 1 2 1 4 2 2 4 ...
+#&gt;   ..$ plot : chr &quot;/tmp/RtmpyMwjaI/file6b2915f352ab/output/production/plot.png&quot;
+#&gt;   .. ..- attr(*, &quot;OUTFILE&quot;)= logi TRUE
+#&gt;   ..$ raw  :'data.frame':	32 obs. of  12 variables:
+#&gt;   .. ..$ car : chr [1:32] &quot;Mazda RX4&quot; &quot;Mazda RX4 Wag&quot; &quot;Datsun 710&quot; &quot;Hornet 4 Drive&quot; ...
+#&gt;   .. ..$ mpg : num [1:32] 21 21 22.8 21.4 18.7 18.1 14.3 24.4 22.8 19.2 ...
+#&gt;   .. ..$ cyl : int [1:32] 6 6 4 6 8 6 8 4 4 6 ...
+#&gt;   .. ..$ disp: num [1:32] 160 160 108 258 360 ...
+#&gt;   .. ..$ hp  : int [1:32] 110 110 93 110 175 105 245 62 95 123 ...
+#&gt;   .. ..$ drat: num [1:32] 3.9 3.9 3.85 3.08 3.15 2.76 3.21 3.69 3.92 3.92 ...
+#&gt;   .. ..$ wt  : num [1:32] 2.62 2.88 2.32 3.21 3.44 ...
+#&gt;   .. ..$ qsec: num [1:32] 16.5 17 18.6 19.4 17 ...
+#&gt;   .. ..$ vs  : int [1:32] 0 0 1 1 0 1 0 1 1 1 ...
+#&gt;   .. ..$ am  : int [1:32] 1 1 1 0 0 0 0 0 0 0 ...
+#&gt;   .. ..$ gear: int [1:32] 4 4 4 3 3 3 3 4 4 4 ...
+#&gt;   .. ..$ carb: int [1:32] 4 4 1 1 2 1 4 2 2 4 ...
+</code></pre>
+<pre><code class="language-r">str(out$default$clean)
+</code></pre>
+<pre><code>#&gt; 'data.frame':	10 obs. of  12 variables:
+#&gt;  $ car : chr  &quot;Mazda RX4&quot; &quot;Mazda RX4 Wag&quot; &quot;Datsun 710&quot; &quot;Hornet 4 Drive&quot; ...
+#&gt;  $ mpg : num  21 21 22.8 21.4 18.7 18.1 14.3 24.4 22.8 19.2
+#&gt;  $ cyl : int  6 6 4 6 8 6 8 4 4 6
+#&gt;  $ disp: num  160 160 108 258 360 ...
+#&gt;  $ hp  : int  110 110 93 110 175 105 245 62 95 123
+#&gt;  $ drat: num  3.9 3.9 3.85 3.08 3.15 2.76 3.21 3.69 3.92 3.92
+#&gt;  $ wt  : num  2.62 2.88 2.32 3.21 3.44 ...
+#&gt;  $ qsec: num  16.5 17 18.6 19.4 17 ...
+#&gt;  $ vs  : int  0 0 1 1 0 1 0 1 1 1
+#&gt;  $ am  : int  1 1 1 0 0 0 0 0 0 0
+#&gt;  $ gear: int  4 4 4 3 3 3 3 4 4 4
+#&gt;  $ carb: int  4 4 1 1 2 1 4 2 2 4
+</code></pre>
+<pre><code class="language-r">str(out$production$clean)
+</code></pre>
+<pre><code>#&gt; 'data.frame':	32 obs. of  12 variables:
+#&gt;  $ car : chr  &quot;Mazda RX4&quot; &quot;Mazda RX4 Wag&quot; &quot;Datsun 710&quot; &quot;Hornet 4 Drive&quot; ...
+#&gt;  $ mpg : num  21 21 22.8 21.4 18.7 18.1 14.3 24.4 22.8 19.2 ...
+#&gt;  $ cyl : int  6 6 4 6 8 6 8 4 4 6 ...
+#&gt;  $ disp: num  160 160 108 258 360 ...
+#&gt;  $ hp  : int  110 110 93 110 175 105 245 62 95 123 ...
+#&gt;  $ drat: num  3.9 3.9 3.85 3.08 3.15 2.76 3.21 3.69 3.92 3.92 ...
+#&gt;  $ wt  : num  2.62 2.88 2.32 3.21 3.44 ...
+#&gt;  $ qsec: num  16.5 17 18.6 19.4 17 ...
+#&gt;  $ vs  : int  0 0 1 1 0 1 0 1 1 1 ...
+#&gt;  $ am  : int  1 1 1 0 0 0 0 0 0 0 ...
+#&gt;  $ gear: int  4 4 4 3 3 3 3 4 4 4 ...
+#&gt;  $ carb: int  4 4 1 1 2 1 4 2 2 4 ...
+</code></pre>
+<pre><code class="language-r">out$default$plot
+</code></pre>
+<pre><code>#&gt; [1] &quot;/tmp/RtmpyMwjaI/file6b2915f352ab/output/default/plot.png&quot;
+#&gt; attr(,&quot;OUTFILE&quot;)
+#&gt; [1] TRUE
+</code></pre>
+<pre><code class="language-r">out$production$plot
+</code></pre>
+<pre><code>#&gt; [1] &quot;/tmp/RtmpyMwjaI/file6b2915f352ab/output/production/plot.png&quot;
+#&gt; attr(,&quot;OUTFILE&quot;)
+#&gt; [1] TRUE
+</code></pre>
+<div class="figure" id="fig:chunk-7">
+<p><img src="data:image/png;base64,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" alt="Two side by side box plots of cyl (x-axis) versus mpg (y-axis). The left-hand one represents the ‘default’ configuration, the right-hand, ‘production’. There is a downward trend showing in mpg as cyl increases.” # nolint: line_length_linter." /></p>
+<div class="caption">
+<p><span class="ref-number-fig">1</span>
+The resulting plots in the ‘output’ directory.</p>
+</div>
+</div>
+<h3 id="sec:changing-things">Changing things</h3>
+<p>Let’s assume that we decide the <code>rows</code> value for our production run is changed to 30:</p>
+<pre><code class="language-r">cat(
+    &quot;\nproduction &lt;- list(rows = 30)\n&quot;,
+    file = &quot;config.R&quot;,
+    append = TRUE
+)
+</code></pre>
+<pre><code class="language-r">set.seed(1)
+out &lt;- run_pipeline(
+    {
+        raw     &lt;- load_dat(CONFIG$in_csv)
+        clean   &lt;- wrangle_dat(raw, CONFIG$rows)
+        plot    &lt;- plot_dat(clean, CONFIG$out_plot)
+    },
+    scenario = &quot;production&quot;,
+    scenario_default = &quot;default&quot;
+)
+</code></pre>
+<pre><code class="language-plain message">#&gt; 
+#&gt; --- Starting pipeline with `default` configuration --------------------
+#&gt; ℹ Loading object `raw` from disk cache.
+#&gt; ℹ Loading object `clean` from disk cache.
+#&gt; ℹ Loading object `plot` from disk cache.
+#&gt; 
+#&gt; --- Starting pipeline with `production` configuration -----------------
+#&gt; ℹ Using object `raw` from memory.
+#&gt; ℹ Running function to generate object `clean`.
+#&gt; ℹ Saving `clean` to disk.
+#&gt; ℹ Running function to generate object `plot`.
+#&gt; ℹ Saving `plot` to disk.
+#&gt; 
+#&gt; --- Starting cleanup --------------------------------------------------
+#&gt; ℹ Removing old objects that are no longer needed.
+#&gt; 
+#&gt; --- pipeline(s) finished ----------------------------------------------
+</code></pre>
+<p>This time our caching ensured that only the production scenario was rerun and that the cached raw object was not recalculated.</p>
+<h3 id="sec:loading-objects-from-the-cache">Loading objects from the cache</h3>
+<p>For large output, it can be beneficial not to return everything.
+To this end we provide a <code>return</code> argument to stop a running pipeline from returning it’s output.
+Output can then be accessed with <code>load_pipeline_object</code>:</p>
+<p>By default all scenarios are returned:</p>
+<pre><code class="language-r">load_pipeline_object(&quot;clean&quot;)
+</code></pre>
+<pre><code>#&gt; $default
+#&gt; $default$clean
+#&gt;                  car  mpg cyl  disp  hp drat    wt  qsec vs am gear carb
+#&gt; 1          Mazda RX4 21.0   6 160.0 110 3.90 2.620 16.46  0  1    4    4
+#&gt; 2      Mazda RX4 Wag 21.0   6 160.0 110 3.90 2.875 17.02  0  1    4    4
+#&gt; 3         Datsun 710 22.8   4 108.0  93 3.85 2.320 18.61  1  1    4    1
+#&gt; 4     Hornet 4 Drive 21.4   6 258.0 110 3.08 3.215 19.44  1  0    3    1
+#&gt; 5  Hornet Sportabout 18.7   8 360.0 175 3.15 3.440 17.02  0  0    3    2
+#&gt; 6            Valiant 18.1   6 225.0 105 2.76 3.460 20.22  1  0    3    1
+#&gt; 7         Duster 360 14.3   8 360.0 245 3.21 3.570 15.84  0  0    3    4
+#&gt; 8          Merc 240D 24.4   4 146.7  62 3.69 3.190 20.00  1  0    4    2
+#&gt; 9           Merc 230 22.8   4 140.8  95 3.92 3.150 22.90  1  0    4    2
+#&gt; 10          Merc 280 19.2   6 167.6 123 3.92 3.440 18.30  1  0    4    4
+#&gt; 
+#&gt; 
+#&gt; $production
+#&gt; $production$clean
+#&gt;                    car  mpg cyl  disp  hp drat    wt  qsec vs am gear carb
+#&gt; 1            Mazda RX4 21.0   6 160.0 110 3.90 2.620 16.46  0  1    4    4
+#&gt; 2        Mazda RX4 Wag 21.0   6 160.0 110 3.90 2.875 17.02  0  1    4    4
+#&gt; 3           Datsun 710 22.8   4 108.0  93 3.85 2.320 18.61  1  1    4    1
+#&gt; 4       Hornet 4 Drive 21.4   6 258.0 110 3.08 3.215 19.44  1  0    3    1
+#&gt; 5    Hornet Sportabout 18.7   8 360.0 175 3.15 3.440 17.02  0  0    3    2
+#&gt; 6              Valiant 18.1   6 225.0 105 2.76 3.460 20.22  1  0    3    1
+#&gt; 7           Duster 360 14.3   8 360.0 245 3.21 3.570 15.84  0  0    3    4
+#&gt; 8            Merc 240D 24.4   4 146.7  62 3.69 3.190 20.00  1  0    4    2
+#&gt; 9             Merc 230 22.8   4 140.8  95 3.92 3.150 22.90  1  0    4    2
+#&gt; 10            Merc 280 19.2   6 167.6 123 3.92 3.440 18.30  1  0    4    4
+#&gt; 11           Merc 280C 17.8   6 167.6 123 3.92 3.440 18.90  1  0    4    4
+#&gt; 12          Merc 450SE 16.4   8 275.8 180 3.07 4.070 17.40  0  0    3    3
+#&gt; 13          Merc 450SL 17.3   8 275.8 180 3.07 3.730 17.60  0  0    3    3
+#&gt; 14         Merc 450SLC 15.2   8 275.8 180 3.07 3.780 18.00  0  0    3    3
+#&gt; 15  Cadillac Fleetwood 10.4   8 472.0 205 2.93 5.250 17.98  0  0    3    4
+#&gt; 16 Lincoln Continental 10.4   8 460.0 215 3.00 5.424 17.82  0  0    3    4
+#&gt; 17   Chrysler Imperial 14.7   8 440.0 230 3.23 5.345 17.42  0  0    3    4
+#&gt; 18            Fiat 128 32.4   4  78.7  66 4.08 2.200 19.47  1  1    4    1
+#&gt; 19         Honda Civic 30.4   4  75.7  52 4.93 1.615 18.52  1  1    4    2
+#&gt; 20      Toyota Corolla 33.9   4  71.1  65 4.22 1.835 19.90  1  1    4    1
+#&gt; 21       Toyota Corona 21.5   4 120.1  97 3.70 2.465 20.01  1  0    3    1
+#&gt; 22    Dodge Challenger 15.5   8 318.0 150 2.76 3.520 16.87  0  0    3    2
+#&gt; 23         AMC Javelin 15.2   8 304.0 150 3.15 3.435 17.30  0  0    3    2
+#&gt; 24          Camaro Z28 13.3   8 350.0 245 3.73 3.840 15.41  0  0    3    4
+#&gt; 25    Pontiac Firebird 19.2   8 400.0 175 3.08 3.845 17.05  0  0    3    2
+#&gt; 26           Fiat X1-9 27.3   4  79.0  66 4.08 1.935 18.90  1  1    4    1
+#&gt; 27       Porsche 914-2 26.0   4 120.3  91 4.43 2.140 16.70  0  1    5    2
+#&gt; 28        Lotus Europa 30.4   4  95.1 113 3.77 1.513 16.90  1  1    5    2
+#&gt; 29      Ford Pantera L 15.8   8 351.0 264 4.22 3.170 14.50  0  1    5    4
+#&gt; 30        Ferrari Dino 19.7   6 145.0 175 3.62 2.770 15.50  0  1    5    6
+#&gt; 
+#&gt; 
+</code></pre>
+<p>We can restrict scenarios if we wish:</p>
+<pre><code class="language-r">load_pipeline_object(&quot;clean&quot;, scenario = &quot;default&quot;)
+</code></pre>
+<pre><code>#&gt; $default
+#&gt; $default$clean
+#&gt;                  car  mpg cyl  disp  hp drat    wt  qsec vs am gear carb
+#&gt; 1          Mazda RX4 21.0   6 160.0 110 3.90 2.620 16.46  0  1    4    4
+#&gt; 2      Mazda RX4 Wag 21.0   6 160.0 110 3.90 2.875 17.02  0  1    4    4
+#&gt; 3         Datsun 710 22.8   4 108.0  93 3.85 2.320 18.61  1  1    4    1
+#&gt; 4     Hornet 4 Drive 21.4   6 258.0 110 3.08 3.215 19.44  1  0    3    1
+#&gt; 5  Hornet Sportabout 18.7   8 360.0 175 3.15 3.440 17.02  0  0    3    2
+#&gt; 6            Valiant 18.1   6 225.0 105 2.76 3.460 20.22  1  0    3    1
+#&gt; 7         Duster 360 14.3   8 360.0 245 3.21 3.570 15.84  0  0    3    4
+#&gt; 8          Merc 240D 24.4   4 146.7  62 3.69 3.190 20.00  1  0    4    2
+#&gt; 9           Merc 230 22.8   4 140.8  95 3.92 3.150 22.90  1  0    4    2
+#&gt; 10          Merc 280 19.2   6 167.6 123 3.92 3.440 18.30  1  0    4    4
+#&gt; 
+#&gt; 
+</code></pre>
+<p>Finally we go back to our original directory</p>
+<pre><code class="language-r">setwd(od)
+</code></pre>
+
+</article>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@xiee/utils@1.14.140/js/callout.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@xiee/utils@1.14.140/js/copy-button.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@xiee/utils@1.14.140/js/toc-highlight.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/@xiee/utils@1.14.140/js/sidenotes.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-core.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/plugins/autoloader/prism-autoloader.min.js" defer></script>
+</body>
+</html>

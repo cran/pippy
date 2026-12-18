@@ -1,0 +1,3 @@
+CONFIG <- function(dat) {
+    dat
+}

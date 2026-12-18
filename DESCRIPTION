@@ -1,0 +1,61 @@
+Package: pippy
+Type: Package
+Title: Orchestrate Functional Workflows Across Scenarios
+Version: 0.0.4
+Authors@R: 
+    c(
+        person(
+            given = "Tim",
+            family = "Taylor",
+            role = c("aut", "cre", "cph"),
+            email = "tim.taylor@hiddenelephants.co.uk", 
+            comment = c(ORCID = "0000-0002-8587-7113")
+        ),
+        person(
+            given = "Lionel",
+            family = "Henry",
+            role = "aut",
+            comment = "Hash uses the object walking approach that Lionel added to rlang"
+        ),
+        person(
+            given = "Yann",
+            family = "Collet",
+            role = "cph",
+            comment = "Author of the embedded xxHash library"
+        ),
+        person(
+            "Posit, PBC",
+            role = "cph",
+            comment = "Hash implementation based on rlang's hash function"
+        )
+    )
+Description: Make it easy for users to adopt a functional approach to their
+  analysis across a variety of scenarios. Pipelines are defined using a reduced
+  subset of R and, when run, use an intelligent approach to work planning and
+  object caching. Whilst the goal is to be "good enough" for many pieces of
+  analysis, by encouraging a functional approach, it remains easy to move to
+  more advanced alternatives such as targets,
+  Landau (2021) <doi:10.32614/CRAN.package.targets>.
+URL: https://timtaylor.codeberg.page/pippy/
+BugReports: https://codeberg.org/TimTaylor/pippy/issues
+License: GPL-2 | GPL-3
+Encoding: UTF-8
+Imports: datasets, dplyr, globals, igraph, stats, super, tools, utils
+Suggests: compiler, fs, litedown, testthat (>= 3.0.0), vctrs
+Depends: R (>= 4.5.0)
+Config/testthat/edition: 3
+Config/testthat/load-all: list(export_all = FALSE, helpers = FALSE)
+Config/testthat/parallel: true
+Config/roxygen2/version: 8.1.1
+VignetteBuilder: litedown
+NeedsCompilation: yes
+Packaged: 2026-11-23 10:13:30 UTC; tim
+Author: Tim Taylor [aut, cre, cph] (ORCID:
+    <https://orcid.org/0000-0002-8587-7113>),
+  Lionel Henry [aut] (Hash uses the object walking approach that Lionel
+    added to rlang),
+  Yann Collet [cph] (Author of the embedded xxHash library),
+  Posit, PBC [cph] (Hash implementation based on rlang's hash function)
+Maintainer: Tim Taylor <tim.taylor@hiddenelephants.co.uk>
+Repository: CRAN
+Date/Publication: 2026-12-18 11:00:02 UTC
